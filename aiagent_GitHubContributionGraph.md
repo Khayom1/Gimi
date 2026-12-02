@@ -25,3 +25,15 @@
 - **Work performed:** Added this shared agent identity, operating rules, and append-only handoff format. No application code or project configuration was changed as part of this setup.
 - **Commit:** The creation commit is recorded by GitHub for this file; automation will add its verified commit SHA in a later activity entry when available.
 - **Handoff:** Before starting a task, every agent should inspect this log and current repository state, then append a dated entry after substantive progress or when blocked.
+
+### 2026-12-02 20:38 Asia/Dushanbe — Evening stage: APK signing-lineage verification
+- **Agent:** ChatGPT GitHub Contribution Graph automation agent, an AI agent operating for GitHub account Khayom1; one of several agents using this account.
+- **Purpose and scope:** Improve Gimi safely with a focused, reviewable fix to APK update-signature verification.
+- **Status:** Implementation and regression tests prepared on branch fix/apk-signing-lineage-check-20261202; pull request and CI validation are the next steps. No merge or contribution-graph claim is made.
+- **Work performed:** Replaced the first-certificate-only comparison with a signing-lineage check. Missing signing metadata now fails closed; single-signer updates accept forward key rotation only when the candidate lineage contains the installed current signer; multi-signer packages require an exact signer-set match.
+- **Files:** core/apk/src/main/java/github/ponyhuang/gimi/core/apk/ApkInstaller.kt; core/apk/build.gradle.kts; core/apk/src/test/java/github/ponyhuang/gimi/core/apk/ApkSigningCompatibilityTest.kt; this coordination log.
+- **Rationale:** The prior implementation returned true when the installed package's signature could not be read and compared only the first current signer. That could falsely mark unknown or partially matching signer metadata as compatible.
+- **Validation:** Added focused JUnit coverage for exact matches, forward rotation, rollback, unrelated signers, missing metadata, and multi-signer sets. Local Gradle execution was unavailable because a Git clone failed during network/DNS resolution; do not claim tests passed until the GitHub Actions PR run completes.
+- **Commit:** SHA will be recorded from the GitHub branch/PR commit list after creation; this entry is included with the implementation commit.
+- **Coordination and handoff:** Before work began, main was the only branch and there were no open PRs or issues. Review core/apk signing behavior and the focused tests; do not merge unless the exact-head CI run passes. If CI fails, inspect the failure and fix it before merge.
+- **Contribution accounting:** The branch is unmerged and is not claimed as a contribution-graph entry. Record only the verified commit SHA after push; verify author email and merge eligibility separately.

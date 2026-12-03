@@ -10,4 +10,5 @@ android {
 dependencies {
     implementation(project(":core:storage"))
     implementation(libs.androidx.core.ktx)
+    testImplementation(libs.junit)
 }

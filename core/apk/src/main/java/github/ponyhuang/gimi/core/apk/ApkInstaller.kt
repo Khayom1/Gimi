@@ -3,6 +3,7 @@ package github.ponyhuang.gimi.core.apk
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.pm.SigningInfo
 import android.provider.Settings
 import androidx.core.net.toUri
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -39,20 +40,18 @@ class ApkInstaller @Inject constructor(
     ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
     /**
-     * 下载的 APK 与当前应用签名是否一致。
-     * CI 无 keystore secret 时 release 回退 debug 签名，与本机安装包可能不同。
-     * 无法解析 APK 时按不一致处理，交给系统安装器拦截。
+     * 检查下载的 APK 是否能按 Android 的签名谱系规则更新当前安装。
+     * 允许候选 APK 的前向密钥轮换谱系包含当前安装签名；多签名应用必须保持完整签名集合。
+     * 任一侧的签名元数据缺失或无法解析时失败关闭，最终安装仍由 PackageInstaller 决定。
      */
     fun hasSameSignature(apk: File): Boolean {
-        val current = signatureDigest(context.packageName, sourceDir = null) ?: return true
-        val incoming = signatureDigest(context.packageName, sourceDir = apk.absolutePath)
-            ?: return false
-        return current.contentEquals(incoming)
+        val installed = signingSnapshot(context.packageName, sourceDir = null) ?: return false
+        val candidate = signingSnapshot(context.packageName, sourceDir = apk.absolutePath) ?: return false
+        return hasCompatibleSigningLineage(installed, candidate)
     }
 
-
-    private fun signatureDigest(packageName: String, sourceDir: String?): ByteArray? {
-        val info = if (sourceDir == null) {
+    private fun signingSnapshot(packageName: String, sourceDir: String?): ApkSigningSnapshot? {
+        val packageInfo = if (sourceDir == null) {
             context.packageManager.getPackageInfo(
                 packageName,
                 PackageManager.GET_SIGNING_CERTIFICATES,
@@ -63,8 +62,66 @@ class ApkInstaller @Inject constructor(
                 PackageManager.GET_SIGNING_CERTIFICATES,
             )
         } ?: return null
-        val signatures = info.signingInfo?.apkContentsSigners ?: return null
-        val first = signatures.firstOrNull() ?: return null
-        return MessageDigest.getInstance("SHA-256").digest(first.toByteArray())
+        val signingInfo: SigningInfo = packageInfo.signingInfo ?: return null
+        val currentSigners = signingInfo.apkContentsSigners
+            .orEmpty()
+            .map { certificateFingerprint(it.toByteArray()) }
+            .toSet()
+        if (currentSigners.isEmpty()) return null
+        val signingHistory = signingInfo.signingCertificateHistory
+            .orEmpty()
+            .map { certificateFingerprint(it.toByteArray()) }
+            .toSet()
+        return ApkSigningSnapshot(
+            currentSigners = currentSigners,
+            signingHistory = signingHistory,
+            hasMultipleSigners = signingInfo.hasMultipleSigners(),
+        )
     }
+
+    private fun certificateFingerprint(certificate: ByteArray): String =
+        MessageDigest.getInstance("SHA-256")
+            .digest(certificate)
+            .joinToString(separator = "") { byte ->
+                "%02x".format(byte.toInt() and 0xff)
+            }
+}
+
+/**
+ * Snapshot of the active APK signers and the certificate lineage carried by its signing block.
+ *
+ * @property currentSigners SHA-256 fingerprints of all certificates signing the current APK.
+ * @property signingHistory fingerprints in the APK's signing-certificate rotation lineage.
+ * @property hasMultipleSigners whether the APK uses multiple simultaneous signers.
+ */
+internal data class ApkSigningSnapshot(
+    val currentSigners: Set<String>,
+    val signingHistory: Set<String>,
+    val hasMultipleSigners: Boolean,
+)
+
+/**
+ * Returns whether a candidate APK can update the installed package without changing signer identity.
+ *
+ * Single-signer updates may rotate forward only when the candidate's lineage contains the
+ * installed current signer. Multi-signer packages require an exact set match because their
+ * certificates do not use the single-signer rotation lineage.
+ */
+internal fun hasCompatibleSigningLineage(
+    installed: ApkSigningSnapshot?,
+    candidate: ApkSigningSnapshot?,
+): Boolean {
+    if (installed == null || candidate == null) return false
+    if (installed.currentSigners.isEmpty() || candidate.currentSigners.isEmpty()) return false
+
+    if (installed.hasMultipleSigners || candidate.hasMultipleSigners) {
+        return installed.hasMultipleSigners &&
+            candidate.hasMultipleSigners &&
+            installed.currentSigners == candidate.currentSigners
+    }
+
+    val installedSigner = installed.currentSigners.singleOrNull() ?: return false
+    if (candidate.currentSigners.size != 1) return false
+    val candidateHistory = candidate.signingHistory.ifEmpty { candidate.currentSigners }
+    return installedSigner in candidateHistory
 }
